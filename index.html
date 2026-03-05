@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DNA Helix</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #22263a; --border: #2e3352;
+    --accent: #45B7D1; --text: #e2e8f0; --muted: #8892b0;
+    --A: #FF6B6B; --T: #4ECDC4; --G: #45B7D1; --C: #96CEB4;
+  }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: 1rem 2rem; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 0.75rem; }
+  header h1 { font-size: 1.25rem; font-weight: 700; color: var(--accent); }
+  header span { color: var(--muted); font-size: 0.875rem; }
+
+  .wrapper { flex: 1; display: grid; grid-template-columns: 1fr 260px; }
+  .canvas-wrap { display: flex; align-items: center; justify-content: center; padding: 1rem; }
+  canvas { display: block; }
+
+  .sidebar { border-left: 1px solid var(--border); padding: 1.25rem; display: flex; flex-direction: column; gap: 1.25rem; overflow-y: auto; }
+
+  .ctrl-group { display: flex; flex-direction: column; gap: 0.5rem; }
+  .ctrl-label { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); display: flex; justify-content: space-between; }
+  .ctrl-label span { color: var(--text); font-weight: 400; }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+  .btn {
+    width: 100%; padding: 0.55rem; border-radius: 7px; border: 1px solid var(--border);
+    background: var(--surface2); color: var(--text); font-size: 0.85rem; font-weight: 600;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.active { background: rgba(69,183,209,0.15); border-color: var(--accent); color: var(--accent); }
+
+  .legend { display: flex; flex-direction: column; gap: 0.4rem; }
+  .legend-row { display: flex; align-items: center; gap: 0.6rem; font-size: 0.82rem; }
+  .swatch { width: 14px; height: 14px; border-radius: 50%; flex-shrink: 0; }
+
+  .stats { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem; font-size: 0.82rem; display: flex; flex-direction: column; gap: 0.3rem; }
+  .stat-row { display: flex; justify-content: space-between; }
+  .stat-row .val { color: var(--accent); font-weight: 700; font-family: 'Cascadia Code', 'Consolas', monospace; }
+
+  @media (max-width: 700px) { .wrapper { grid-template-columns: 1fr; } .sidebar { border-left: none; border-top: 1px solid var(--border); } }
+</style>
+</head>
+<body>
+<header>
+  <h1>DNA Helix</h1>
+  <span>Interactive 3D double helix visualizer</span>
+</header>
+
+<div class="wrapper">
+  <div class="canvas-wrap">
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div class="sidebar">
+    <div class="ctrl-group">
+      <label class="ctrl-label">Speed <span id="speedVal">1.0×</span></label>
+      <input type="range" id="speedSlider" min="0" max="40" value="10" step="1">
+    </div>
+    <div class="ctrl-group">
+      <label class="ctrl-label">Zoom <span id="zoomVal">1.0×</span></label>
+      <input type="range" id="zoomSlider" min="4" max="20" value="10" step="1">
+    </div>
+    <div class="ctrl-group">
+      <label class="ctrl-label">Base pairs <span id="pairsVal">20</span></label>
+      <input type="range" id="pairsSlider" min="8" max="40" value="20" step="1">
+    </div>
+
+    <button class="btn" id="pauseBtn">⏸ Pause</button>
+    <button class="btn" id="colorBtn">Toggle Monochrome</button>
+
+    <div>
+      <div class="ctrl-label" style="margin-bottom:0.5rem;">Base pair legend</div>
+      <div class="legend">
+        <div class="legend-row"><div class="swatch" style="background:#FF6B6B;"></div>Adenine (A)</div>
+        <div class="legend-row"><div class="swatch" style="background:#4ECDC4;"></div>Thymine (T) — pairs with A</div>
+        <div class="legend-row"><div class="swatch" style="background:#45B7D1;"></div>Guanine (G)</div>
+        <div class="legend-row"><div class="swatch" style="background:#96CEB4;"></div>Cytosine (C) — pairs with G</div>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat-row"><span>Base pairs</span><span class="val" id="statPairs">20</span></div>
+      <div class="stat-row"><span>Rotation</span><span class="val" id="statAngle">0°</span></div>
+      <div class="stat-row"><span>FPS</span><span class="val" id="statFps">60</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+'use strict';
+
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const BASE_COLORS = {
+  AT: ['#FF6B6B', '#4ECDC4'],
+  GC: ['#45B7D1', '#96CEB4'],
+};
+const MONO_COLORS = { AT: ['#4a6fa5', '#6b8fc4'], GC: ['#5a7fb5', '#7a9fd4'] };
+
+let angle = 0;
+let paused = false;
+let colorMode = 'dna'; // 'dna' | 'mono'
+let N = 20;
+let speed = 0.01;
+let zoom = 1.0;
+let lastTime = 0;
+let fps = 60;
+let frameCount = 0;
+let fpsTimer = 0;
+
+// Sequence: alternating AT and GC pairs
+function getPairColors(i) {
+  const palette = colorMode === 'dna' ? BASE_COLORS : MONO_COLORS;
+  return i % 2 === 0 ? palette.AT : palette.GC;
+}
+
+function resize() {
+  const wrap = canvas.parentElement;
+  const size = Math.min(wrap.clientWidth - 32, wrap.clientHeight - 32, 560);
+  canvas.width = size;
+  canvas.height = size;
+}
+
+function project(x, y, z) {
+  const focal = 400;
+  const scale = focal / (focal + z * zoom * 0.5);
+  return {
+    sx: canvas.width / 2 + x * scale * zoom,
+    sy: canvas.height / 2 + y * scale,
+    scale,
+  };
+}
+
+function draw(ts) {
+  if (!paused) {
+    angle += speed;
+    if (angle > Math.PI * 2) angle -= Math.PI * 2;
+  }
+
+  // FPS
+  frameCount++;
+  if (ts - fpsTimer >= 1000) {
+    fps = frameCount;
+    frameCount = 0;
+    fpsTimer = ts;
+    document.getElementById('statFps').textContent = fps;
+    document.getElementById('statAngle').textContent = Math.round(angle * 180 / Math.PI) + '°';
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const radius = W * 0.18;
+  const spacing = H / (N + 2);
+  const offsetY = -(N * spacing) / 2;
+
+  // Build all points with z for depth sorting
+  const points = [];
+  for (let i = 0; i < N; i++) {
+    const a1 = angle + (i / N) * Math.PI * 4;  // strand 1
+    const a2 = a1 + Math.PI;                     // strand 2 (opposite)
+    const y = offsetY + (i + 1) * spacing;
+    const z1 = Math.cos(a1) * radius;
+    const z2 = Math.cos(a2) * radius;
+    const x1 = Math.sin(a1) * radius;
+    const x2 = Math.sin(a2) * radius;
+    const [c1, c2] = getPairColors(i);
+    points.push({ i, y, x1, z1, x2, z2, c1, c2, a1 });
+  }
+
+  // Sort by average z (painter's algorithm — back to front)
+  points.sort((a, b) => (a.z1 + a.z2) / 2 - (b.z1 + b.z2) / 2);
+
+  // Draw base pair connectors first (they're behind the nucleotides)
+  for (const p of points) {
+    const p1 = project(p.x1, p.y, p.z1);
+    const p2 = project(p.x2, p.y, p.z2);
+    const avgZ = (p.z1 + p.z2) / 2;
+    const alpha = 0.3 + 0.5 * ((avgZ + radius) / (2 * radius));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0.15, alpha);
+    ctx.strokeStyle = '#4a5568';
+    ctx.lineWidth = Math.max(0.5, p1.scale * 1.5);
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw strand backbones
+  for (let strand = 0; strand < 2; strand++) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const cur = points.find(p => p.i === i);
+      const nxt = points.find(p => p.i === i + 1);
+      if (!cur || !nxt) continue;
+      const cx = strand === 0 ? cur.x1 : cur.x2;
+      const cz = strand === 0 ? cur.z1 : cur.z2;
+      const nx = strand === 0 ? nxt.x1 : nxt.x2;
+      const nz = strand === 0 ? nxt.z1 : nxt.z2;
+      const cp = project(cx, cur.y, cz);
+      const np = project(nx, nxt.y, nz);
+      const alpha = 0.4 + 0.5 * ((cz + radius) / (2 * radius));
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.2, alpha);
+      ctx.strokeStyle = '#6b7280';
+      ctx.lineWidth = Math.max(1, cp.scale * 2.5);
+      ctx.beginPath();
+      ctx.moveTo(cp.sx, cp.sy);
+      ctx.lineTo(np.sx, np.sy);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // Draw nucleotide dots (on top)
+  for (const p of points) {
+    for (let strand = 0; strand < 2; strand++) {
+      const x = strand === 0 ? p.x1 : p.x2;
+      const z = strand === 0 ? p.z1 : p.z2;
+      const color = strand === 0 ? p.c1 : p.c2;
+      const proj = project(x, p.y, z);
+      const r = Math.max(2, proj.scale * 7 * zoom * 0.25);
+      const alpha = 0.5 + 0.5 * ((z + radius) / (2 * radius));
+
+      ctx.save();
+      ctx.globalAlpha = Math.max(0.3, alpha);
+      ctx.beginPath();
+      ctx.arc(proj.sx, proj.sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
+      // Highlight
+      ctx.globalAlpha = Math.max(0.1, alpha * 0.4);
+      ctx.beginPath();
+      ctx.arc(proj.sx - r * 0.25, proj.sy - r * 0.25, r * 0.4, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  requestAnimationFrame(draw);
+}
+
+// Controls
+document.getElementById('speedSlider').addEventListener('input', e => {
+  speed = e.target.value / 1000;
+  document.getElementById('speedVal').textContent = (e.target.value / 10).toFixed(1) + '×';
+});
+
+document.getElementById('zoomSlider').addEventListener('input', e => {
+  zoom = e.target.value / 10;
+  document.getElementById('zoomVal').textContent = zoom.toFixed(1) + '×';
+});
+
+document.getElementById('pairsSlider').addEventListener('input', e => {
+  N = parseInt(e.target.value);
+  document.getElementById('pairsVal').textContent = N;
+  document.getElementById('statPairs').textContent = N;
+});
+
+document.getElementById('pauseBtn').addEventListener('click', () => {
+  paused = !paused;
+  document.getElementById('pauseBtn').textContent = paused ? '▶ Resume' : '⏸ Pause';
+});
+
+document.getElementById('colorBtn').addEventListener('click', function() {
+  colorMode = colorMode === 'dna' ? 'mono' : 'dna';
+  this.classList.toggle('active', colorMode === 'mono');
+  this.textContent = colorMode === 'mono' ? 'Toggle DNA Colors' : 'Toggle Monochrome';
+});
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>
